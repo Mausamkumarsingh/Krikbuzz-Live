@@ -15,11 +15,18 @@ import {
 import { gemini, moderate } from './ai.js';
 
 const app = express();
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
+const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map((origin) => origin.trim()).filter(Boolean);
+const corsOptions = {
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin) || /^https:\/\/.*\.vercel\.app$/.test(origin)) callback(null, true);
+    else callback(new Error('Origin not allowed'));
+  }
+};
+app.use(cors(corsOptions));
 app.use(express.json());
 
 const server = http.createServer(app);
-const io = new SocketServer(server, { cors: { origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' } });
+const io = new SocketServer(server, { cors: corsOptions });
 const nativeWs = new WebSocketServer({ noServer: true, path: '/ws' });
 server.on('upgrade', (request, socket, head) => {
   const url = new URL(request.url, 'http://localhost');
