@@ -5,7 +5,7 @@ import { io } from 'socket.io-client'
 import { motion } from 'framer-motion'
 import { Activity, Bot, ChevronRight, CircleUserRound, Home as HomeIcon, LogOut, MessageCircle, Radio, Send, Trophy, Zap } from 'lucide-react'
 
-const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:4000' : '')
+const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:4000' : window.location.origin)
 const api = axios.create({ baseURL: API })
 
 function useAuth() {
@@ -86,7 +86,33 @@ function AppShell({ auth }) {
   const [balls, setBalls] = useState([])
   const lastSeq = useRef(0)
   const [connectionError, setConnectionError] = useState('')
-  useEffect(() => { api.get('/api/matches').then(({ data }) => { setMatch(data.matches[0]); setConnectionError('') }).catch(() => setConnectionError('Backend unavailable')); api.get('/api/matches/demo/balls?since=0').then(({ data }) => { setBalls(data.balls); lastSeq.current = data.balls.at(-1)?.seq || 0 }).catch(() => setConnectionError('Backend unavailable')) }, [])
+  useEffect(() => {
+    let active = true
+    const refresh = async () => {
+      try {
+        const [{ data: matchData }, { data: ballData }] = await Promise.all([
+          api.get('/api/matches'),
+          api.get(`/api/matches/demo/balls?since=${lastSeq.current}`)
+        ])
+        if (!active) return
+        setMatch(matchData.matches[0])
+        setConnectionError('')
+        if (Array.isArray(ballData.balls)) {
+          setBalls((old) => {
+            const merged = new Map([...old, ...ballData.balls].map((ball) => [ball.seq, ball]))
+            const next = [...merged.values()].sort((a, b) => a.seq - b.seq)
+            if (next.length) lastSeq.current = next.at(-1).seq
+            return next
+          })
+        }
+      } catch {
+        if (active) setConnectionError('Backend unavailable')
+      }
+    }
+    refresh()
+    const timer = setInterval(refresh, 3000)
+    return () => { active = false; clearInterval(timer) }
+  }, [])
   useEffect(() => { if (!API) return undefined; const socket = io(API, { query: { matchId: 'demo', since: lastSeq.current }, transports: ['websocket','polling'] }); socket.on('ball', (event) => { if (event.seq <= lastSeq.current) return; lastSeq.current = event.seq; setMatch((old) => old ? { ...old, ...event.scoreboard } : event.scoreboard); setBalls((old) => old.some((ball) => ball.seq === event.seq) ? old : [...old, event]) }); socket.on('connect', () => socket.emit('sync', { matchId: 'demo', since: lastSeq.current })); return () => socket.disconnect() }, [])
   const nav = [['/', 'Home', HomeIcon], ['/live', 'Live Match', Radio], ['/predictions', 'Predictions', Zap], ['/leaderboard', 'Leaderboard', Trophy], ['/chat', 'Fan Chat', MessageCircle], ['/ask', 'Ask AI', Bot], ['/profile', 'Profile', CircleUserRound]]
   return <div className="app-grid"><header className="sticky top-0 z-40 border-b border-white/8 bg-[#080d0b]/90 backdrop-blur-xl"><div className="mx-auto flex h-16 max-w-[1180px] items-center justify-between px-4"><NavLink to="/" className="flex items-center gap-2"><div className="grid h-9 w-9 place-items-center rounded-md bg-emerald-400 text-emerald-950"><Activity size={20} strokeWidth={3}/></div><div><p className="text-base font-black leading-none">KRIKBuzz</p><p className="mt-1 text-[9px] font-bold tracking-[.18em] text-emerald-400">LIVE</p></div></NavLink><nav className="hidden items-center gap-1 lg:flex">{nav.map(([path,label,Icon]) => <NavLink key={path} to={path} className={({isActive}) => `flex items-center gap-1.5 rounded-md px-3 py-2 text-xs font-bold transition ${isActive?'bg-emerald-400 text-emerald-950':'text-white/55 hover:text-white'}`}><Icon size={15}/>{label}</NavLink>)}</nav>{auth.user ? <button onClick={auth.logout} className="flex items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs text-white/70"><LogOut size={14}/><span className="hidden sm:inline">{auth.user.name}</span></button> : <button onClick={() => navigate('/profile')} className="rounded-md bg-emerald-400 px-4 py-2 text-xs font-black text-emerald-950">Sign in</button>}</div></header><main className="mx-auto max-w-[1180px] px-4 py-5 pb-24 lg:py-7 lg:pb-10"><Routes><Route path="/" element={<Home match={match} balls={balls} connectionError={connectionError}/>} /><Route path="/live" element={<Home match={match} balls={balls} connectionError={connectionError}/>} /><Route path="/predictions" element={<Predictions match={match} user={auth.user} token={auth.token}/>} /><Route path="/leaderboard" element={<Leaderboard/>} /><Route path="/chat" element={<ChatPage user={auth.user} token={auth.token}/>} /><Route path="/ask" element={<AskPage/>} /><Route path="/profile" element={<Profile user={auth.user} token={auth.token} save={auth.save} logout={auth.logout}/>} /></Routes></main><nav className="fixed bottom-0 left-0 right-0 z-50 grid grid-cols-7 border-t border-white/10 bg-[#09100d]/95 px-1 py-2 backdrop-blur-xl lg:hidden">{nav.map(([path,label,Icon]) => <NavLink key={path} to={path} className={({isActive}) => `flex flex-col items-center gap-1 text-[9px] ${isActive?'text-emerald-400':'text-white/45'}`}><Icon size={18}/><span className="truncate">{label.split(' ')[0]}</span></NavLink>)}</nav></div>
